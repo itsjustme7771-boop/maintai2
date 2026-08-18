@@ -5,7 +5,7 @@ import { manuals, user, diagnosticHistory } from "../database/auth-schema";
 import { eq } from "drizzle-orm";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { diagnosticResultSchema } from "../lib/diagnosis-schema";
 import { rateLimit } from "../middleware/rate-limit";
 
@@ -63,7 +63,7 @@ router.post("/upload", authMiddleware, authenticatedOnly, rateLimitByUser(10, 60
   // Extract text from PDF using pdftotext (poppler-utils).
   // Uses execFile with an argument array (not a shell string) so filenames
   // are never interpolated into a shell command line.
-  let extractedText = "";
+  let extractedText: string;
   const tmpId = crypto.randomUUID();
   const tmpIn = `/tmp/manual_${tmpId}.pdf`;
   const tmpOut = `/tmp/manual_${tmpId}.txt`;
@@ -240,7 +240,9 @@ Diagnose this fault.`;
       const { Autumn } = await import("autumn-js");
       const autumn = new Autumn();
       await autumn.track({ customerId: u.id, featureId: "diagnostics", value: 1 });
-    } catch {}
+    } catch (e) {
+      console.error("[autumn] failed to track diagnostic usage:", e);
+    }
 
     // Save to diagnostic history
     try {
@@ -258,7 +260,7 @@ Diagnose this fault.`;
     }
 
     return c.json({ ...result, aiPowered: true, manualUsed: !!manualId });
-  } catch (e: any) {
+  } catch (e) {
     console.error("[ai] diagnosis failed:", e);
     return c.json({ error: "AI diagnosis failed. Please try again." }, 500);
   }

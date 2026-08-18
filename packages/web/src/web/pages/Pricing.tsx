@@ -1,4 +1,4 @@
-import { useCustomer, useListPlans } from "autumn-js/react";
+import { useCustomer, useListPlans, type Plan } from "autumn-js/react";
 import { useLocation } from "wouter";
 import Navbar from "@/components/Navbar";
 import { authClient } from "@/lib/auth";
@@ -64,10 +64,10 @@ export default function Pricing() {
   const activePlanId = customer?.subscriptions?.[0]?.planId ?? null;
   const hasTopup = customer?.subscriptions?.some((s: { planId: string }) => s.planId === "diagnostics-topup") ?? false;
 
-  const plansList = Array.isArray(plans) ? plans : (plans as any)?.list ?? [];
+  const plansList: Plan[] = Array.isArray(plans) ? plans : [];
   const sortedPlans = plansList
-    .filter((p: any) => PLAN_ORDER.includes(p.id))
-    .sort((a: any, b: any) => PLAN_ORDER.indexOf(a.id) - PLAN_ORDER.indexOf(b.id));
+    .filter((p) => PLAN_ORDER.includes(p.id))
+    .sort((a, b) => PLAN_ORDER.indexOf(a.id) - PLAN_ORDER.indexOf(b.id));
 
   async function handleAttach(planId: string) {
     if (!session) {

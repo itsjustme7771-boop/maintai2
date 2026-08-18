@@ -25,7 +25,7 @@ export default function Diagnose() {
         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Ctext x='18' y='24' font-size='14' fill='%23212121' font-family='monospace'%3E%2B%3C/text%3E%3C/svg%3E\")",
         backgroundRepeat: "repeat",
       }}>
-        <DiagnosticEngine />
+        <DiagnosticEngine initialCategory={cat} />
       </div>
     </div>
   );

@@ -473,8 +473,8 @@ function LOTOChecklist() {
   );
 }
 
-export default function DiagnosticEngine() {
-  const [category, setCategory] = useState("");
+export default function DiagnosticEngine({ initialCategory = "" }: { initialCategory?: string }) {
+  const [category, setCategory] = useState(initialCategory);
   const [symptom, setSymptom] = useState("");
   const [result, setResult] = useState<DiagnosticResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -501,7 +501,11 @@ export default function DiagnosticEngine() {
     try { return parseInt(localStorage.getItem("maint_free_runs") || "0"); } catch { return 0; }
   }
   function incrementFreeRuns() {
-    try { localStorage.setItem("maint_free_runs", String(getFreeRunsUsed() + 1)); } catch {}
+    try {
+      localStorage.setItem("maint_free_runs", String(getFreeRunsUsed() + 1));
+    } catch (e) {
+      console.warn("[free-runs] failed to persist free run count:", e);
+    }
   }
 
   useEffect(() => {

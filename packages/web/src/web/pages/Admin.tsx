@@ -20,7 +20,7 @@ const ROLE_COLOR: Record<string, string> = {
 };
 
 export default function Admin() {
-  const { data: session } = authClient.useSession();
+  const { data: session, isPending: sessionPending } = authClient.useSession();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [forbidden, setForbidden] = useState(false);
@@ -28,7 +28,11 @@ export default function Admin() {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    if (!session?.user?.id) { setLoading(false); return; }
+    if (sessionPending) return;
+    // No session: the "sign in required" screen renders instead of the
+    // loading/table view below, so `loading` is irrelevant here — nothing
+    // to fetch, nothing to set.
+    if (!session?.user?.id) return;
     fetch("/api/admin/users", { credentials: "include" })
       .then(async r => {
         if (r.status === 403) { setForbidden(true); setLoading(false); return; }
@@ -37,7 +41,7 @@ export default function Admin() {
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  }, [session?.user?.id]);
+  }, [session?.user?.id, sessionPending]);
 
   async function changeRole(userId: string, role: string) {
     setUpdating(userId);

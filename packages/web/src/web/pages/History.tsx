@@ -24,19 +24,22 @@ interface DiagnosticResult {
 }
 
 export default function History() {
-  const { data: session } = authClient.useSession();
+  const { data: session, isPending: sessionPending } = authClient.useSession();
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<HistoryItem | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!session?.user?.id) { setLoading(false); return; }
+    if (sessionPending) return;
+    // No session: the "sign in required" screen renders instead of the
+    // loading/list view below, so `loading` is irrelevant here.
+    if (!session?.user?.id) return;
     fetch("/api/history", { credentials: "include" })
       .then(r => r.json())
       .then((data: HistoryItem[]) => { setItems(data); setLoading(false); })
       .catch(() => setLoading(false));
-  }, [session?.user?.id]);
+  }, [session?.user?.id, sessionPending]);
 
   async function deleteItem(id: string) {
     setDeleting(id);

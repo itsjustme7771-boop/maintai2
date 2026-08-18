@@ -6,6 +6,13 @@ import { eq } from "drizzle-orm";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { diagnosticResultSchema } from "../lib/diagnosis-schema";
+import { rateLimit } from "../middleware/rate-limit";
+
+// Both endpoints below are already gated by authenticatedOnly, so c.get("user")
+// is guaranteed to be set when these run.
+const rateLimitByUser = (limit: number, windowMs: number) =>
+  rateLimit({ limit, windowMs, keyFn: (c) => `user:${c.get("user")!.id}` });
 
 type Variables = { user: { id: string; name: string; email: string } | null; session: object | null };
 
@@ -27,7 +34,7 @@ async function isLeadOrAdmin(userId: string): Promise<boolean> {
 }
 
 // POST /api/manuals/upload
-router.post("/upload", authMiddleware, authenticatedOnly, async (c) => {
+router.post("/upload", authMiddleware, authenticatedOnly, rateLimitByUser(10, 60_000), async (c) => {
   const u = c.get("user")!;
 
   if (!(await isLeadOrAdmin(u.id))) {
@@ -53,22 +60,30 @@ router.post("/upload", authMiddleware, authenticatedOnly, async (c) => {
     ContentType: "application/pdf",
   }));
 
-  // Extract text from PDF using pdftotext (poppler-utils)
+  // Extract text from PDF using pdftotext (poppler-utils).
+  // Uses execFile with an argument array (not a shell string) so filenames
+  // are never interpolated into a shell command line.
   let extractedText = "";
+  const tmpId = crypto.randomUUID();
+  const tmpIn = `/tmp/manual_${tmpId}.pdf`;
+  const tmpOut = `/tmp/manual_${tmpId}.txt`;
   try {
-    const { execSync } = await import("child_process");
-    const { writeFileSync, unlinkSync } = await import("fs");
-    const tmpIn = `/tmp/manual_${Date.now()}.pdf`;
-    const tmpOut = `/tmp/manual_${Date.now()}.txt`;
-    writeFileSync(tmpIn, buffer);
-    execSync(`pdftotext -layout "${tmpIn}" "${tmpOut}"`, { timeout: 30000 });
-    const { readFileSync } = await import("fs");
-    extractedText = readFileSync(tmpOut, "utf-8");
-    unlinkSync(tmpIn);
-    unlinkSync(tmpOut);
+    const { execFile } = await import("child_process");
+    const { promisify } = await import("util");
+    const execFileAsync = promisify(execFile);
+    const { writeFile, readFile } = await import("fs/promises");
+
+    await writeFile(tmpIn, buffer);
+    await execFileAsync("pdftotext", ["-layout", tmpIn, tmpOut], { timeout: 30000 });
+    extractedText = await readFile(tmpOut, "utf-8");
   } catch (e) {
     console.error("[pdf] extraction failed:", e);
     return c.json({ error: "Failed to extract text from PDF. Make sure the file is a valid, text-based PDF." }, 422);
+  } finally {
+    // Best-effort cleanup even if extraction failed partway through.
+    const { unlink } = await import("fs/promises");
+    await unlink(tmpIn).catch(() => {});
+    await unlink(tmpOut).catch(() => {});
   }
 
   // Truncate to ~50k chars to stay within DB/AI limits
@@ -126,7 +141,7 @@ router.delete("/:id", authMiddleware, authenticatedOnly, async (c) => {
 });
 
 // POST /api/manuals/diagnose — AI diagnosis with manual context
-router.post("/diagnose", authMiddleware, authenticatedOnly, async (c) => {
+router.post("/diagnose", authMiddleware, authenticatedOnly, rateLimitByUser(20, 60_000), async (c) => {
   const u = c.get("user")!;
 
   // Check diagnostic access via autumn
@@ -204,14 +219,21 @@ Diagnose this fault.`;
       maxTokens: 1500,
     });
 
-    let result;
+    let parsed: unknown;
     try {
       // Strip possible markdown code fences
       const cleaned = text.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```$/i, "").trim();
-      result = JSON.parse(cleaned);
+      parsed = JSON.parse(cleaned);
     } catch {
       return c.json({ error: "AI returned invalid response. Please try again." }, 500);
     }
+
+    const validated = diagnosticResultSchema.safeParse(parsed);
+    if (!validated.success) {
+      console.error("[ai] diagnosis failed schema validation:", validated.error.flatten());
+      return c.json({ error: "AI returned an unexpected response shape. Please try again." }, 500);
+    }
+    const result = validated.data;
 
     // Track usage
     try {

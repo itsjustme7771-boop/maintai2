@@ -3,8 +3,11 @@ import { cors } from "hono/cors";
 import { auth } from "./auth";
 import { authMiddleware, authenticatedOnly } from "./middleware/authentication";
 import { autumnHandler } from "autumn-js/hono";
-import { Autumn } from "autumn-js";
 import manualsRouter from "./routes/manuals";
+import { getTrustedOrigins } from "./lib/trusted-origins";
+import { db } from "./database";
+import { user as userTable, diagnosticHistory } from "./database/auth-schema";
+import { eq, and, desc } from "drizzle-orm";
 
 type Variables = {
   user: { id: string; name: string; email: string } | null;
@@ -20,33 +23,22 @@ const autumnIdentify = autumnHandler({
   },
 });
 
+const trustedOrigins = getTrustedOrigins();
+
 const app = new Hono<{ Variables: Variables }>()
-  .use(cors({ origin: "*" }))
+  .use(cors({ origin: trustedOrigins, credentials: true }))
   .on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw))
   .basePath("api");
 
 // Autumn handler — mounted at /api/autumn/* so Vite dev plugin forwards it
 app.all("/autumn/*", authMiddleware, autumnIdentify);
 
-// Check diagnostic access
-app.post("/check-diagnostic", authMiddleware, authenticatedOnly, async (c) => {
-  const user = c.get("user")!;
-  const autumn = new Autumn();
-  const result = await autumn.check({
-    customerId: user.id,
-    featureId: "diagnostics",
-    requiredBalance: 1,
-  });
-  return c.json({ allowed: result.allowed, balance: result.balance }, 200);
-});
-
-// Track diagnostic usage
-app.post("/track-diagnostic", authMiddleware, authenticatedOnly, async (c) => {
-  const user = c.get("user")!;
-  const autumn = new Autumn();
-  await autumn.track({ customerId: user.id, featureId: "diagnostics", value: 1 });
-  return c.json({ ok: true }, 200);
-});
+// NOTE: Diagnostic quota check + usage tracking are handled atomically inside
+// POST /api/manuals/diagnose (check-then-track happens server-side, in a
+// single request). We intentionally do not expose separate check/track
+// endpoints here — a client-side pre-check followed by a later track call
+// would be a check-then-act race between concurrent requests, and could
+// allow a user to exceed their metered balance.
 
 // Manuals — PDF upload + AI diagnosis
 app.route("/manuals", manualsRouter);
@@ -54,9 +46,6 @@ app.route("/manuals", manualsRouter);
 // Diagnostic history
 app.get("/history", authMiddleware, authenticatedOnly, async (c) => {
   const u = c.get("user")!;
-  const { db } = await import("./database");
-  const { diagnosticHistory } = await import("./database/auth-schema");
-  const { eq, desc } = await import("drizzle-orm");
   const rows = await db
     .select()
     .from(diagnosticHistory)
@@ -69,9 +58,6 @@ app.get("/history", authMiddleware, authenticatedOnly, async (c) => {
 app.delete("/history/:id", authMiddleware, authenticatedOnly, async (c) => {
   const u = c.get("user")!;
   const id = c.req.param("id");
-  const { db } = await import("./database");
-  const { diagnosticHistory } = await import("./database/auth-schema");
-  const { eq, and } = await import("drizzle-orm");
   await db.delete(diagnosticHistory).where(
     and(eq(diagnosticHistory.id, id), eq(diagnosticHistory.userId, u.id))
   );
@@ -81,37 +67,28 @@ app.delete("/history/:id", authMiddleware, authenticatedOnly, async (c) => {
 // Admin: list all users
 app.get("/admin/users", authMiddleware, authenticatedOnly, async (c) => {
   const u = c.get("user")!;
-  const { db } = await import("./database");
-  const { user } = await import("./database/auth-schema");
-  const { eq } = await import("drizzle-orm");
-  const [me] = await db.select({ role: user.role }).from(user).where(eq(user.id, u.id));
+  const [me] = await db.select({ role: userTable.role }).from(userTable).where(eq(userTable.id, u.id));
   if (me?.role !== "admin") return c.json({ error: "Forbidden" }, 403);
-  const users = await db.select({ id: user.id, name: user.name, email: user.email, role: user.role, createdAt: user.createdAt }).from(user);
+  const users = await db.select({ id: userTable.id, name: userTable.name, email: userTable.email, role: userTable.role, createdAt: userTable.createdAt }).from(userTable);
   return c.json(users);
 });
 
 // Admin: update user role
 app.patch("/admin/users/:id/role", authMiddleware, authenticatedOnly, async (c) => {
   const u = c.get("user")!;
-  const { db } = await import("./database");
-  const { user } = await import("./database/auth-schema");
-  const { eq } = await import("drizzle-orm");
-  const [me] = await db.select({ role: user.role }).from(user).where(eq(user.id, u.id));
+  const [me] = await db.select({ role: userTable.role }).from(userTable).where(eq(userTable.id, u.id));
   if (me?.role !== "admin") return c.json({ error: "Forbidden" }, 403);
   const targetId = c.req.param("id");
   const { role } = await c.req.json() as { role: string };
   if (!["member", "lead", "admin"].includes(role)) return c.json({ error: "Invalid role" }, 400);
-  await db.update(user).set({ role }).where(eq(user.id, targetId));
+  await db.update(userTable).set({ role }).where(eq(userTable.id, targetId));
   return c.json({ ok: true });
 });
 
 // Current user info including role
 app.get("/me", authMiddleware, authenticatedOnly, async (c) => {
   const u = c.get("user")!;
-  const { db } = await import("./database");
-  const { user } = await import("./database/auth-schema");
-  const { eq } = await import("drizzle-orm");
-  const [row] = await db.select({ role: user.role }).from(user).where(eq(user.id, u.id));
+  const [row] = await db.select({ role: userTable.role }).from(userTable).where(eq(userTable.id, u.id));
   return c.json({ ...u, role: row?.role ?? "member" });
 });
 

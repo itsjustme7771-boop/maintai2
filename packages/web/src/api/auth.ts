@@ -4,6 +4,7 @@ import { db } from "./database";
 import { autumn } from "autumn-js/better-auth";
 import { Autumn } from "autumn-js";
 import * as schema from "./database/schema";
+import { getTrustedOrigins } from "./lib/trusted-origins";
 
 const autumnSdk = new Autumn();
 
@@ -18,7 +19,7 @@ export const auth = betterAuth({
     enabled: true,
   },
   secret: process.env.BETTER_AUTH_SECRET,
-  trustedOrigins: ["*"],
+  trustedOrigins: getTrustedOrigins(),
   plugins: [autumn()],
   databaseHooks: {
     user: {
@@ -38,6 +39,3 @@ export const auth = betterAuth({
     },
   },
 });
-
-// Legacy compat
-export const createAuth = (_baseURL: string) => auth;

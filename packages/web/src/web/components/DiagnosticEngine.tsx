@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useCustomer } from "autumn-js/react";
 import { authClient } from "@/lib/auth";
 import { Link } from "wouter";
+import { CATEGORIES } from "@/lib/categories";
 
 interface Manual {
   id: string;
@@ -37,23 +38,6 @@ interface DiagnosticResult {
   aiPowered?: boolean;
   manualUsed?: boolean;
 }
-
-const CATEGORIES = [
-  { id: "conveyor", label: "CONVEYOR", icon: "▶▶", desc: "Belt, chain, belt jams" },
-  { id: "electrical", label: "ELECTRICAL", icon: "⚡", desc: "Power, overloads, fuses" },
-  { id: "pneumatic", label: "PNEUMATIC", icon: "◎", desc: "Cylinders, solenoids, air" },
-  { id: "drive", label: "VFD / DRIVE", icon: "↻", desc: "Fault codes, overcurrent" },
-  { id: "sensor", label: "SENSOR", icon: "◈", desc: "Prox, photoelectric, signal" },
-  { id: "motor", label: "MOTOR", icon: "⊕", desc: "Won't start, hum, heat" },
-  { id: "hydraulic", label: "HYDRAULIC", icon: "▽", desc: "Pressure loss, leaks" },
-  { id: "plc", label: "PLC / CONTROLS", icon: "⊞", desc: "Faults, I/O, HMI errors" },
-  { id: "compressor", label: "COMPRESSOR", icon: "◉", desc: "Air comp faults, unload" },
-  { id: "pump", label: "PUMP / CIP", icon: "⊗", desc: "Brine, water, CIP pumps" },
-  { id: "refrigeration", label: "REFRIGERATION", icon: "❄", desc: "Blast freezer, chiller" },
-  { id: "packaging", label: "PACKAGING", icon: "◫", desc: "Sealers, film, wrapping" },
-  { id: "boiler", label: "BOILER / STEAM", icon: "☁", desc: "Steam, pressure, burner" },
-  { id: "slicer", label: "SLICER / GRINDER", icon: "⌿", desc: "Meat slicer, grinder" },
-];
 
 function getDiagnosis(symptom: string, category: string): DiagnosticResult {
   const s = symptom.toLowerCase();
@@ -558,13 +542,11 @@ export default function DiagnosticEngine() {
     if (!symptom.trim()) return;
     setLimitHit(false);
 
-    if (isSubscribed) {
-      try {
-        const res = await fetch("/api/check-diagnostic", { method: "POST", credentials: "include" });
-        const data = await res.json() as { allowed: boolean };
-        if (!data.allowed) { setLimitHit(true); return; }
-      } catch {}
-    } else if (!session && freeRunsUsed >= FREE_LIMIT) {
+    // Client-side gate for unauthenticated free-trial UX only. The
+    // authoritative check for subscribed users happens atomically inside
+    // POST /api/manuals/diagnose (see below) — we don't pre-flight it here
+    // to avoid a check-then-act race between two separate requests.
+    if (!session && freeRunsUsed >= FREE_LIMIT) {
       setLimitHit(true);
       return;
     }
@@ -585,6 +567,14 @@ export default function DiagnosticEngine() {
             manualId: selectedManualId || undefined,
           }),
         });
+
+        if (res.status === 402) {
+          // Monthly diagnostic limit reached — server is the source of truth.
+          setLoading(false);
+          setLimitHit(true);
+          return;
+        }
+
         const data = await res.json() as DiagnosticResult & { error?: string };
         if (!res.ok || data.error) {
           const r = getDiagnosis(symptom, category);

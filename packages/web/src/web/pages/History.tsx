@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "wouter";
 import Navbar from "@/components/Navbar";
 import { authClient } from "@/lib/auth";
+import { CATEGORY_LABELS } from "@/lib/categories";
 
 interface HistoryItem {
   id: string;
@@ -21,23 +22,6 @@ interface DiagnosticResult {
   followUp: string[];
   aiPowered?: boolean;
 }
-
-const CATEGORY_LABELS: Record<string, string> = {
-  conveyor: "CONVEYOR",
-  electrical: "ELECTRICAL",
-  pneumatic: "PNEUMATIC",
-  drive: "VFD / DRIVE",
-  sensor: "SENSOR",
-  motor: "MOTOR",
-  hydraulic: "HYDRAULIC",
-  plc: "PLC / CONTROLS",
-  compressor: "COMPRESSOR",
-  pump: "PUMP / CIP",
-  refrigeration: "REFRIGERATION",
-  packaging: "PACKAGING",
-  boiler: "BOILER / STEAM",
-  slicer: "SLICER / GRINDER",
-};
 
 export default function History() {
   const { data: session } = authClient.useSession();
